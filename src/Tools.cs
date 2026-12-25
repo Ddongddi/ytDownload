@@ -13,11 +13,15 @@ internal sealed class Settings
     public string Folder { get; set; }
     public int Format { get; set; }
     public Dictionary<string, string> Paths { get; set; }
+    public bool? TelemetryConsent { get; set; }
+    public string InstallId { get; set; }
+    public string TelemetryEndpoint { get; set; }
 
     public Settings()
     {
         Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         Paths = new Dictionary<string, string>();
+        InstallId = Guid.NewGuid().ToString("N");
     }
 
     public static Settings Load()
@@ -26,7 +30,11 @@ internal sealed class Settings
         {
             var settings = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(Location));
             if (settings != null && settings.Paths != null && !string.IsNullOrWhiteSpace(settings.Folder))
+            {
+                if (string.IsNullOrWhiteSpace(settings.InstallId))
+                    settings.InstallId = Guid.NewGuid().ToString("N");
                 return settings;
+            }
         }
         catch (Exception) { }
         return new Settings();

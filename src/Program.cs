@@ -30,6 +30,15 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+            {
+                Telemetry.ReportCrash(e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                Telemetry.ReportCrash(e.ExceptionObject as Exception);
+            };
             using (var window = new MainWindow(args.Length == 1 && args[0] == "--setup"))
             {
                 var handle = window.Handle;

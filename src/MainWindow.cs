@@ -28,7 +28,7 @@ internal sealed class MainWindow : Form
     private readonly Label status = new Label();
     private readonly CardPanel statusCard = new CardPanel();
     private readonly TextBox detail = new TextBox();
-    private readonly RoundedButton start, stop, cancel, retry, remove, openFile, openFolder, configure, browse, addBtn, pasteBtn;
+    private readonly RoundedButton start, stop, cancel, retry, remove, openFile, openFolder, configure, telemetryBtn, browse, addBtn, pasteBtn;
     private readonly Font titleFont = new Font("Segoe UI", 15F, FontStyle.Bold);
     private readonly Font sectionFont = new Font("Malgun Gothic", 9.5F, FontStyle.Bold);
     private readonly Font bodyFont = new Font("Malgun Gothic", 9F, FontStyle.Regular);
@@ -95,17 +95,22 @@ internal sealed class MainWindow : Form
         Controls.Add(subtitle);
         subtitle.BringToFront();
 
-        updateButton = MakeButton("업데이트", 448, 20, 160, 34, right, ButtonTone.Tinted, ButtonGlyph.Download,
+        updateButton = MakeButton("업데이트", 388, 20, 134, 34, right, ButtonTone.Tinted, ButtonGlyph.Download,
             async delegate { await InstallUpdate(); });
         updateButton.Visible = false;
         Controls.Add(updateButton);
+
         toolBadge.Font = badgeFont;
-        toolBadge.SetBounds(618, 23, 124, 28);
+        toolBadge.SetBounds(530, 23, 110, 28);
         toolBadge.Anchor = right;
         toolBadge.SetState("도구 확인 중…", Theme.NeutralBg, Theme.NeutralFg);
         Controls.Add(toolBadge);
 
-        configure = MakeButton("도구 설정", 750, 20, 106, 34, right, ButtonTone.Secondary, ButtonGlyph.Settings,
+        telemetryBtn = MakeButton("오류 보고", 648, 20, 96, 34, right, ButtonTone.Secondary, ButtonGlyph.None,
+            delegate { PromptTelemetryConsent(); });
+        Controls.Add(telemetryBtn);
+
+        configure = MakeButton("도구 설정", 752, 20, 104, 34, right, ButtonTone.Secondary, ButtonGlyph.Settings,
             async delegate { await Configure(); });
         Controls.Add(configure);
 
@@ -294,6 +299,7 @@ internal sealed class MainWindow : Form
 
         SetControls();
         UpdateQueueSummary();
+        UpdateTelemetryButton();
 
         Shown += async delegate
         {
@@ -305,11 +311,16 @@ internal sealed class MainWindow : Form
                     SetStatus("준비됨 · 링크를 입력하고 다운로드를 시작하세요.", Theme.Accent);
                 else
                     SetStatus("도구 설정에서 필요한 프로그램을 설치하세요.", Theme.WarningFg);
+                if (settings.TelemetryConsent == null) PromptTelemetryConsent();
                 if (setup && tools.Missing().Length > 0) await Configure();
                 links.Focus();
                 await CheckUpdates();
             }
-            catch (Exception ex) { ShowError(ex.Message); }
+            catch (Exception ex)
+            {
+                Telemetry.ReportError(settings, tools, "startup", ex.GetType().Name, ex.Message, settings.Format, false);
+                ShowError(ex.Message);
+            }
         };
         FormClosing += OnClosing;
     }
@@ -640,6 +651,26 @@ internal sealed class MainWindow : Form
             toolBadge.SetState("도구 " + missing + "개 필요", Theme.WarningBg, Theme.WarningFg);
     }
 
+    private void UpdateTelemetryButton()
+    {
+        if (telemetryBtn == null) return;
+        telemetryBtn.Text = settings.TelemetryConsent == true ? "오류 보고 켬" : "오류 보고 끔";
+        telemetryBtn.Tone = settings.TelemetryConsent == true ? ButtonTone.Subtle : ButtonTone.Secondary;
+    }
+
+    private void PromptTelemetryConsent()
+    {
+        using (var dialog = new ConsentDialog(settings.TelemetryConsent))
+        {
+            dialog.ShowDialog(this);
+            settings.TelemetryConsent = dialog.ConsentGranted;
+            try { settings.Save(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            UpdateTelemetryButton();
+        }
+    }
+
     private void UpdateQueueSummary()
     {
         int total = queue.Rows.Count;
@@ -816,7 +847,12 @@ internal sealed class MainWindow : Form
             else
                 SetStatus("도구 설정에서 필요한 프로그램을 지정하세요.", Theme.WarningFg);
         }
-        catch (Exception ex) { SetStatus("도구 설정 실패", Theme.DangerFg); ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            SetStatus("도구 설정 실패", Theme.DangerFg);
+            Telemetry.ReportError(settings, tools, "configure", ex.GetType().Name, ex.Message, settings.Format, false);
+            ShowError(ex.Message);
+        }
         finally { installing = false; SetControls(); }
     }
 
@@ -910,7 +946,12 @@ internal sealed class MainWindow : Form
             }
             SetStatus(stopping ? "중지됨" : "모든 작업이 완료되었습니다.", stopping ? Theme.WarningFg : Theme.SuccessFg);
         }
-        catch (Exception ex) { SetStatus("작업 중지", Theme.DangerFg); ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            SetStatus("작업 중지", Theme.DangerFg);
+            Telemetry.ReportError(settings, tools, "queue", ex.GetType().Name, ex.Message, settings.Format, false);
+            ShowError(ex.Message);
+        }
         finally
         {
             active = null;
@@ -950,6 +991,12 @@ internal sealed class MainWindow : Form
         row.Cells[CountColumn].Value = item.Completed + " / " + item.Failed;
         row.Cells[StateColumn].Value = item.Limited ? "요청 제한" : item.Cancelled ? "취소됨" :
             item.Failed == 0 ? "완료" : item.Completed > 0 ? "부분 완료" : "실패";
+        if (!item.Cancelled && (item.Failed > 0 || item.Limited))
+        {
+            Telemetry.ReportError(settings, tools, "download",
+                item.Limited ? "rate_limit" : "download_failed",
+                item.Error ?? "download failed", item.Format, item.Playlist);
+        }
         UpdateQueueSummary();
         RefreshSelection();
     }
