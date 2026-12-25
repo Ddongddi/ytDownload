@@ -22,6 +22,8 @@ internal sealed class MainWindow : Form
     private readonly RoundedComboBox format = new RoundedComboBox();
     private readonly DoubleBufferedGrid queue = new DoubleBufferedGrid();
     private readonly StatusPill toolBadge = new StatusPill();
+    private readonly RoundedButton updateButton;
+    private Version availableUpdate;
     private readonly Label queueCount = new Label();
     private readonly Label status = new Label();
     private readonly CardPanel statusCard = new CardPanel();
@@ -83,7 +85,7 @@ internal sealed class MainWindow : Form
 
         var subtitle = new Label
         {
-            Text = "YouTube 영상 · 음원 다운로더",
+            Text = "YouTube 영상 · 음원 다운로더   v" + Updater.Current,
             Font = smallFont,
             ForeColor = Theme.InkSecondary,
             BackColor = Color.Transparent,
@@ -93,6 +95,10 @@ internal sealed class MainWindow : Form
         Controls.Add(subtitle);
         subtitle.BringToFront();
 
+        updateButton = MakeButton("업데이트", 448, 20, 160, 34, right, ButtonTone.Tinted, ButtonGlyph.Download,
+            async delegate { await InstallUpdate(); });
+        updateButton.Visible = false;
+        Controls.Add(updateButton);
         toolBadge.Font = badgeFont;
         toolBadge.SetBounds(618, 23, 124, 28);
         toolBadge.Anchor = right;
@@ -301,10 +307,61 @@ internal sealed class MainWindow : Form
                     SetStatus("도구 설정에서 필요한 프로그램을 설치하세요.", Theme.WarningFg);
                 if (setup && tools.Missing().Length > 0) await Configure();
                 links.Focus();
+                await CheckUpdates();
             }
             catch (Exception ex) { ShowError(ex.Message); }
         };
         FormClosing += OnClosing;
+    }
+
+    private async Task CheckUpdates()
+    {
+        try
+        {
+            if (!Updater.Installed()) return;
+            await Updater.CleanUp();
+            var version = await Updater.Check();
+            if (IsDisposed || version == null) return;
+            availableUpdate = version;
+            updateButton.Text = "업데이트 v" + version;
+            updateButton.Enabled = !busy && !installing;
+            updateButton.Visible = true;
+        }
+        catch (Exception)
+        {
+            // A network failure must not prevent offline use of the downloader.
+        }
+    }
+
+    private async Task InstallUpdate()
+    {
+        if (busy || installing || availableUpdate == null) return;
+        if (!string.IsNullOrWhiteSpace(links.Text) ||
+            queue.Rows.Cast<DataGridViewRow>().Any(row => (string)row.Cells[StateColumn].Value == "대기"))
+        {
+            SetStatus("대기 중인 링크를 처리한 후 업데이트하세요.", Theme.WarningFg);
+            return;
+        }
+        installing = true;
+        SetControls();
+        SetStatus("업데이트를 내려받고 서명을 확인하는 중…", Theme.Accent);
+        try
+        {
+            string file = await Updater.Download(availableUpdate);
+            Updater.Install(file);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("업데이트 실패 · 다시 시도하세요.", Theme.DangerFg);
+            ShowError(ex.Message);
+            return;
+        }
+        finally
+        {
+            installing = false;
+            SetControls();
+        }
+        Close();
     }
 
     private void ConfigureQueueGrid()
@@ -672,6 +729,8 @@ internal sealed class MainWindow : Form
         start.Text = busy ? "다운로드 중…" : "다운로드 시작";
         browse.Enabled = configure.Enabled = folder.Enabled = format.Enabled = !busy && !installing;
         addBtn.Enabled = pasteBtn.Enabled = !installing;
+        links.Enabled = !installing;
+        updateButton.Enabled = !busy && !installing;
         queue.Columns[PlaylistColumn].ReadOnly = busy;
         cancel.Enabled = busy && !stopping && active != null;
         stop.Enabled = busy && !stopping;

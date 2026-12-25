@@ -5,7 +5,7 @@
 [Setup]
 AppId=ytDownload
 AppName=ytDownload
-AppVersion=1.0.3
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\ytDownload
 DefaultGroupName=ytDownload
 DisableProgramGroupPage=yes
@@ -32,9 +32,15 @@ Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ytDownload.exe"; Flags: ignore
 Name: "{autoprograms}\ytDownload"; Filename: "{app}\ytDownload.exe"
 
 [Run]
+Filename: "{app}\ytDownload.exe"; Parameters: "--updated"; Flags: nowait; Check: IsUpdate
 Filename: "{app}\ytDownload.exe"; Parameters: "--setup"; Description: "다운로드 도구 확인 및 ytDownload 실행"; Flags: postinstall nowait skipifsilent
 
 [Code]
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := IsDotNetInstalled(net48, 0);
